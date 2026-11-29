@@ -56,7 +56,9 @@ target_include_directories(pce PRIVATE ${S} ${S}/port ${V} ${PARROTCART_SDK}/mid
 # NESCV_BESIDE: nescv_cells() and nescv_offer_cells(), a picture made beside the encoder (pcecv.h)
 # NESCV_MEMO_BITS=9: the encoder remembers 512 rows, not 4096: 28K of RAM for
 # about 1 ms more a busy picture (80% of rows found in place of 92%)
-target_compile_definitions(pce PRIVATE NESCV_BESIDE NESCV_MEMO_BITS=9)
+# NESCV_HEAL: each list sends a register and a slice of VRAM again, so a byte
+# the console read wrong off the bus is gone within a second or two (nescv.h)
+target_compile_definitions(pce PRIVATE NESCV_BESIDE NESCV_MEMO_BITS=9 NESCV_HEAL)
 # the SDK's printf without floats (nothing here prints one): 2K
 target_compile_definitions(pce PRIVATE PICO_PRINTF_SUPPORT_FLOAT=0 PICO_PRINTF_SUPPORT_EXPONENTIAL=0)
 cvframes_use(pce)
@@ -71,6 +73,6 @@ if(PCE_CLOCK_KHZ)
 endif()
 pico_enable_stdio_usb(pce 0)
 pico_enable_stdio_uart(pce 0)
-cvcart_plugin(pce ID parrotcart.pce NAME "PC Engine" VERSION 0.1.4 BY "Parrot Cart"
+cvcart_plugin(pce ID parrotcart.pce NAME "PC Engine" VERSION 0.1.5 BY "Parrot Cart"
               HOME /PCE OPENS .pce USES usb-host psram ICON src/pce_icon.txt FILE_ICON src/pce_file_icon.txt
               README CART-README.md)
