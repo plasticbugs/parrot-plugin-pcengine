@@ -52,6 +52,7 @@ The first pad plays along with the console's controller as player 1. A second pa
 - PCE-GO by Alex Duchesne, from retro-go, under the GPL-2.0. It comes from HuExpress, Hu-Go! and Bero's PCE emulator.
 - This copy of PCE-GO is from pico-pcePlus, under the GPL-3.0. The source is at <https://github.com/PicoPlus-devel/pico-pcePlus>
 - TinyUSB by Ha Thach, under the MIT license. The source is at <https://github.com/hathach/tinyusb>
+- OGX-Mini's Xbox pad drivers by wiredOpposite, OpenStickCommunity, Jason Skuby and Ryan Wendland, under the MIT license. The source is at <https://github.com/wiredopposite/OGX-Mini>
 - The plugin itself is by Parrot Cart, under the GPL-3.0. Its source, with the changes made to PCE-GO, is linked next to its download.
 
 ## Build it yourself
