@@ -21,7 +21,8 @@ On the ColecoVision controller:
 - Keypad 1 switches a wide picture between squeezed to fit and full size.
 - Keypad 3 switches between 192 lines at full size and all the lines squeezed to fit.
 - Keypad 0 switches between smooth scrolling and scrolling by tiles.
-- Keypad 7 turns rapid fire on I on and off. Keypad 9 does the same for II.
+- Keypad 7 turns rapid fire on I on and off. Keypad 9 does the same for II. Each controller has its own.
+- The other keypad keys are on the controller in port 1.
 - Press RESET on the console to go back to the menu, or hold both fire buttons and \* for 2 seconds (Select and Start on a USB pad).
 
 On a USB pad:
@@ -34,7 +35,11 @@ On a USB pad:
 - ZL puts the view back in the middle.
 - ZR switches the scrolling.
 
-The first pad plays along with the console's controller as player 1. A second pad is player 2.
+## Two players
+
+- Player 1 has the ColecoVision controller in port 1, or the first USB pad.
+- Player 2 has the controller in port 2, or the second USB pad. Any mix works. Player 2 is the second pad on a multitap, so it works in games that support one.
+- To make a USB pad player 2, hold Select (minus) on it and press R. To make it player 1, hold Select and press L. The other pad becomes the other player. With only one pad, this lets one person use the pad and the other a ColecoVision controller.
 
 ## Notes
 

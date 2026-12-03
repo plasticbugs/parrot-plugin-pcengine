@@ -63,6 +63,7 @@ target_compile_definitions(pce PRIVATE NESCV_BESIDE NESCV_MEMO_BITS=9 NESCV_HEAL
 target_compile_definitions(pce PRIVATE PICO_PRINTF_SUPPORT_FLOAT=0 PICO_PRINTF_SUPPORT_EXPONENTIAL=0)
 cvframes_use(pce)
 cvframes_serve2(pce)   # core 1's bus loop acts on two samples of the pins that agree (sdk/cvfserve.S)
+cvframes_controller2(pce)   # the kernel reads controller 2 too: player 2 (cvf_input2)
 cvsd_use(pce)
 cvpsram_use(pce)
 cvpad_use(pce)                              # USB game pads: the port is a host
@@ -73,6 +74,7 @@ if(PCE_CLOCK_KHZ)
 endif()
 pico_enable_stdio_usb(pce 0)
 pico_enable_stdio_uart(pce 0)
-cvcart_plugin(pce ID parrotcart.pce NAME "PC Engine" VERSION 0.1.7 BY "Parrot Cart"
+cvcart_plugin(pce ID parrotcart.pce NAME "PC Engine" VERSION 0.2.0 BY "Parrot Cart"
               HOME /PCE OPENS .pce USES usb-host psram ICON src/pce_icon.txt FILE_ICON src/pce_file_icon.txt
+              ROOM 75840           # pce-go's memory (PCECORE_RAM and a little)
               README CART-README.md)

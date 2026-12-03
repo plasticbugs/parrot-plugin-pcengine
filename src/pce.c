@@ -21,17 +21,19 @@
 // is, and runs from there through the XIP cache (pce-go skips a header and
 // turns a US dump's bits round in place).
 //
-// The controller: joystick = D-pad, left fire = II, right fire = I, # =
-// RUN, * = SELECT. Keypad 2 and 8 move the view up and down 8 lines, 4 and
+// The controllers: joystick = D-pad, left fire = II, right fire = I, # =
+// RUN, * = SELECT, and 7 and 9 turn its rapid fire on I and II on and off;
+// the console's first is player 1's, its second player 2's (a multitap's
+// second pad). On the first, keypad 2 and 8 move the view up and down 8 lines, 4 and
 // 6 left and right (a picture wider than the screen shown at 1:1), 5 puts
 // it back; 1 switches a wide picture between squeezed to fit (the start)
 // and 1:1; 3 switches the lines between 1:1 (the start) and all of them
-// squeezed; 0 the scrolling, smooth (the start) or by tiles; 7 and 9 turn
-// rapid fire on I and II on and off.
+// squeezed; 0 the scrolling, smooth (the start) or by tiles.
 //
-// USB game pads (cvpad.h): the first is player 1, with the console's
-// controller, the second player 2 (a multitap's second pad). D-pad or left
-// stick = D-pad, the right face button = I and the bottom one = II, the top
+// USB game pads (cvpad.h): the first is player 1's, the second player 2's,
+// beside the console's controllers, till - held and R pressed makes a pad
+// player 2's or - and L player 1's, and the other one the other's
+// (cvplayers.h). D-pad or left stick = D-pad, the right face button = I and the bottom one = II, the top
 // one rapid I and the left one rapid II while held, + = RUN, - = SELECT;
 // L and R move the view up and down, ZL puts it back, ZR switches the
 // scrolling.
@@ -56,6 +58,7 @@
 #include "cvdiag.h"
 #include "cvframes.h"
 #include "cvpad.h"
+#include "cvplayers.h"
 #include "cvpsram.h"
 #include "cvsd.h"
 #include "font8.h"
@@ -466,8 +469,10 @@ static void card_watch(uint32_t now) {
 // ---- the game -----------------------------------------------------------------------
 
 static bool playing;
-static bool turbo_i, turbo_ii;      // keypad 7 / 9: rapid fire on
+static uint8_t turbo[2];            // each controller's keypad 7 / 9: rapid fire on (PCECORE_I, PCECORE_II)
 static uint8_t last_key = 0x0F;
+static uint8_t last_key2 = 0x0F;
+static cvplayers_t players;         // which player each USB pad is
 static uint32_t last_usb;           // pad 0's buttons, for the presses
 static uint32_t late, us_max, list_us_max, shown_at_note, band_us = BAND_US, band_us_max;
 static uint8_t psg[PCECV_PSG_MAX];   // the sound the last frame left, for the next list
@@ -514,10 +519,21 @@ static void view_key(uint8_t key) {
     case 0xD: cv.hfit = !cv.hfit; break;            // 1
     case 0xC: cv.vfit = !cv.vfit; break;            // 3
     case 0xA: cv.tiles = !cv.tiles; break;          // 0
-    case 0x5: turbo_i = !turbo_i; break;            // 7
-    case 0xB: turbo_ii = !turbo_ii; break;          // 9
     default: break;
     }
+}
+
+// keypad 7 and 9 on controller who, on the press
+static void turbo_key(int who, uint8_t key) {
+    if (key == 0x5) turbo[who] ^= PCECORE_I;
+    if (key == 0xB) turbo[who] ^= PCECORE_II;
+}
+
+// both of a pair at once (a console's stick and a USB pad): neither, as on a real pad
+static uint8_t no_opposites(uint8_t p) {
+    if ((p & (PCECORE_UP | PCECORE_DOWN)) == (PCECORE_UP | PCECORE_DOWN)) p &= (uint8_t)~(PCECORE_UP | PCECORE_DOWN);
+    if ((p & (PCECORE_LEFT | PCECORE_RIGHT)) == (PCECORE_LEFT | PCECORE_RIGHT)) p &= (uint8_t)~(PCECORE_LEFT | PCECORE_RIGHT);
+    return p;
 }
 
 // between bands: the console and the pads kept going
@@ -545,16 +561,23 @@ static void start_picture(uint32_t t0) {
 
 static void game_frame(uint32_t frames) {
     uint32_t t0 = time_us_32();
-    uint8_t joy, fire, key;
+    uint8_t joy, fire, key, p[2], rapid[2];
     cvf_input(&joy, &fire, &key);
-    if (key != last_key) view_key(key);
+    if (key != last_key) { view_key(key); turbo_key(0, key); }
     last_key = key;
-    uint8_t p0 = pad_from_cv(joy, fire, key), p1 = 0, rapid0 = 0, rapid1 = 0;
-    if (turbo_i && (p0 & PCECORE_I)) { p0 &= (uint8_t)~PCECORE_I; rapid0 |= PCECORE_I; }
-    if (turbo_ii && (p0 & PCECORE_II)) { p0 &= (uint8_t)~PCECORE_II; rapid0 |= PCECORE_II; }
+    p[0] = pad_from_cv(joy, fire, key);
+    cvf_input2(&joy, &fire, &key);
+    if (key != last_key2) turbo_key(1, key);
+    last_key2 = key;
+    p[1] = pad_from_cv(joy, fire, key);
+    for (int i = 0; i < 2; i++) {
+        rapid[i] = p[i] & turbo[i];
+        p[i] &= (uint8_t)~turbo[i];
+    }
     gamepad_t g;
     if (cvpad_get(0, &g)) {
-        p0 |= pad_from_usb(&g, &rapid0);
+        const int who = cvplayers_pad(&players, 0, &g);
+        p[who] |= pad_from_usb(&g, &rapid[who]);
         const uint32_t down = g.buttons & ~last_usb;
         if (down & GP_L) pcecv_move(&cv, 0, -8);
         if (down & GP_R) pcecv_move(&cv, 0, 8);
@@ -562,13 +585,14 @@ static void game_frame(uint32_t frames) {
         if (down & GP_ZR) cv.tiles = !cv.tiles;
         last_usb = g.buttons;
     } else last_usb = 0;
-    if (cvpad_get(1, &g)) p1 = pad_from_usb(&g, &rapid1);
-    if (frames & 2) { p0 |= rapid0; p1 |= rapid1; }  // 15 presses a second
-    // both of a pair at once (the console's stick and a pad): neither, as on a real pad
-    if ((p0 & (PCECORE_UP | PCECORE_DOWN)) == (PCECORE_UP | PCECORE_DOWN)) p0 &= (uint8_t)~(PCECORE_UP | PCECORE_DOWN);
-    if ((p0 & (PCECORE_LEFT | PCECORE_RIGHT)) == (PCECORE_LEFT | PCECORE_RIGHT)) p0 &= (uint8_t)~(PCECORE_LEFT | PCECORE_RIGHT);
-    pcecore_input(0, p0);
-    pcecore_input(1, p1);
+    if (cvpad_get(1, &g)) {
+        const int who = cvplayers_pad(&players, 1, &g);
+        p[who] |= pad_from_usb(&g, &rapid[who]);
+    }
+    for (int i = 0; i < 2; i++) {
+        if (frames & 2) p[i] |= rapid[i];           // 15 presses a second
+        pcecore_input(i, no_opposites(p[i]));
+    }
 
     // the list first: the sound the frame before left, the picture's next
     // cells. A millisecond or two, whatever the game is doing.
