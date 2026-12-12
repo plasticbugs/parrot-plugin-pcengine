@@ -75,6 +75,6 @@ endif()
 pico_enable_stdio_usb(pce 0)
 pico_enable_stdio_uart(pce 0)
 cvcart_plugin(pce ID parrotcart.pce NAME "PC Engine" VERSION 0.2.0 BY "Parrot Cart"
-              HOME /PCE OPENS .pce USES usb-host psram ICON src/pce_icon.txt FILE_ICON src/pce_file_icon.txt
+              HOME "/PC Engine" OPENS .pce USES usb-host psram ICON src/pce_icon.txt FILE_ICON src/pce_file_icon.txt
               ROOM 75840           # pce-go's memory (PCECORE_RAM and a little)
               README CART-README.md)

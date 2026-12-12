@@ -4,7 +4,7 @@ This plugin plays PC Engine and TurboGrafx-16 HuCard games on the ColecoVision.
 
 ## Setup
 
-Copy `PCE.CVP` into the `/PLUGINS` folder on the card. Put your `.pce` files in `/PCE`, or anywhere else on the card. Pick one in the menu to play it.
+Copy `PCE.CVP` into the `/PLUGINS` folder on the card. Put your `.pce` files in `/PC Engine`, or anywhere else on the card. Pick one in the menu to play it.
 
 USB pads need a powered hub on the cart's USB port, because the cart can't power them. A Switch Pro Controller, an 8BitDo pad in Switch mode, or a plain HID pad works.
 
