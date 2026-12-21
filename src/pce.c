@@ -28,23 +28,29 @@
 // 6 left and right (a picture wider than the screen shown at 1:1), 5 puts
 // it back; 1 switches a wide picture between squeezed to fit (the start)
 // and 1:1; 3 switches the lines between 1:1 (the start) and all of them
-// squeezed; 0 the scrolling, smooth (the start) or by tiles.
+// squeezed; 0 the scrolling, smooth (the start) or by tiles. Its 7 and 9
+// held a second save a state and load it instead (the border turns yellow
+// while they're held, then green, cyan or red), and a tap of either turns
+// the rapid fire on or off when it's let go. The second's 7 and 9 are
+// rapid fire only, on the press.
 //
 // USB game pads (cvpad.h): the first is player 1's, the second player 2's,
 // beside the console's controllers, till - held and R pressed makes a pad
 // player 2's or - and L player 1's, and the other one the other's
 // (cvplayers.h). D-pad or left stick = D-pad, the right face button = I and the bottom one = II, the top
 // one rapid I and the left one rapid II while held, + = RUN, - = SELECT;
-// L and R move the view up and down, ZL puts it back, ZR switches the
-// scrolling.
+// L and R move the view up and down. On the first pad, ZL held a second
+// saves a state and ZR loads it; a tap of ZL puts the view back, and of ZR
+// switches the scrolling, when it's let go.
 //
-// The save, next to the HuCard by its name: "<name>.sav", the backup RAM
+// Saves, next to the HuCard by its name: "<name>.sav", the backup RAM
 // (the 2K a CD-ROM unit or a Tennokoe Bank adds, which games that save use
 // when it's there), read when the game starts and written a sector at a
 // time, only the sectors the game changed (a second after it stops writing
-// to it, every ten seconds while it keeps on, and at RESET). A card taken
-// out and put back is written to again only if it holds the HuCard where
-// it was.
+// to it, every ten seconds while it keeps on, and at RESET); and
+// "<name>.state", the whole console (pcecore_state(), the backup RAM too,
+// as the Master System plugin's has its battery RAM). A card taken out and
+// put back is written to again only if it holds the HuCard where it was.
 #include <stdio.h>
 #include <string.h>
 
@@ -72,6 +78,8 @@
 #define CARD_SETTLE_US 500000       // a card put back: in this long before it's mounted
 #define TV_US          16600        // a TV frame, a little short: bands are drawn until this long after its start
 #define BAND_US        1500         // a band is taken to need this long until one has been timed
+#define HOLD_FRAMES    60           // keypad 7 / 9 (ZL / ZR) held this long: a state saved / loaded
+#define HOLD_SHOW      12           // ...and this long before the border turns yellow (a tap doesn't)
 #define ROM_MIN        0x2000
 #define ROM_MAX        (CVPSRAM_SIZE - 0x10000)
 #define SMSCV_W        PCECV_W      // (the message screen's, as the Master System plugin's)
@@ -169,7 +177,6 @@ static text_t texts[8];
 static int ntexts;
 static int bar = -1;                // loading: a bar this many percent full (-1: none)
 static bool msg_waiting;
-static uint8_t msg_lut[256];
 
 static void add_text(int y, const char *s, uint8_t colour, int scale) {
     if (!s || ntexts == 8) return;
@@ -215,7 +222,7 @@ static void offer_msg(void) {
             fill(band, r, 77, 129, 102, 6, C_BLACK);
             if (bar) fill(band, r, 78, 130, bar, 4, C_WHITE);
         }
-        nescv_band(&enc, r, &band[0][0], SMSCV_W, msg_lut);
+        nescv_band(&enc, r, &band[0][0], SMSCV_W, cv.lut);   // (colours 1-15 as they are, 0 black)
     }
     nescv_band_done(&enc, ++pic_index, C_BLACK);
     msg_waiting = false;
@@ -265,14 +272,18 @@ static const char *fs_why(int r) {
 
 // ---- the HuCard -----------------------------------------------------------------------
 
+static uint8_t sav_buf[512] __attribute__((aligned(4)));   // a sector of the card's (the HuCard's, a save's, a state's)
+static uint32_t rom_sum;            // FNV-1a of the file (a state is this HuCard's)
+
 // the file into the PSRAM, a sector between TV frames
 static void read_rom(void) {
-    static uint32_t sec[128];
-    uint32_t n = (uint32_t)file.size, last_pc = 101;
+    const uint32_t *sec = (const uint32_t *)sav_buf;
+    uint32_t n = (uint32_t)file.size, last_pc = 101, h = 2166136261u;
     for (uint32_t at = 0; at < n; at += 512) {
         uint32_t lba = fs_lba(&fs, at / 512);
-        if (!lba || !cvsd_read(lba, (uint8_t *)sec)) fail("A CARD READ FAILED", NULL, "PCE: a card read failed");
-        if (at + 512 > n) memset((uint8_t *)sec + (n - at), 0xFF, 512 - (n - at));
+        if (!lba || !cvsd_read(lba, sav_buf)) fail("A CARD READ FAILED", NULL, "PCE: a card read failed");
+        if (at + 512 > n) memset(sav_buf + (n - at), 0xFF, 512 - (n - at));
+        for (uint32_t i = 0; i < 512 && at + i < n; i++) h = (h ^ sav_buf[i]) * 16777619u;
         volatile uint32_t *d = CVPSRAM_UNCACHED + at / 4;
         for (int i = 0; i < 128; i++) d[i] = sec[i];
         uint32_t pc = (uint32_t)((uint64_t)at * 100 / n);
@@ -288,6 +299,7 @@ static void read_rom(void) {
     }
     xip_cache_invalidate_all();
     bar = -1;
+    rom_sum = h;
 }
 
 // ---- the save: the backup RAM as "<name>.sav" ---------------------------------------------
@@ -297,17 +309,17 @@ static void read_rom(void) {
 #define SAV_LOOK       30           // the backup RAM is looked at for changes every this many frames
 #define SAV_SECS       (PCECORE_BRAM / 512)
 
-static uint16_t rom_nm[FS_LNAME], sav_nm[FS_LNAME];
-static int rom_nm_n, sav_n;         // 0: no name (unreadable, or too long)
+static uint16_t rom_nm[FS_LNAME], nm[FS_LNAME];   // the HuCard's name; the .sav's or the .state's (name_for)
+static int rom_nm_n, stem_n;        // 0: no name (unreadable)
+static bool sav_on;                 // the .sav is this plugin's to read and write
 static fs_file_t sav_file;
 static uint32_t card_gen = 1;       // cards mounted so far (the .sav is looked for again on a new one)
 static uint32_t sav_gen;            // card_gen sav_file is from (0: none)
 static uint32_t sav_hash[SAV_SECS]; // each sector as last written (or read)
 static uint32_t sav_pending;        // sectors changed, not written yet
 static uint32_t sav_change_t, sav_dirty_t, sav_retry_t;
-static uint32_t sav_writes, sav_fails;
-static char sav_msg[80] = "";       // what the save last did: 25 characters (the menu shows 30 of a note)
-static uint8_t sav_buf[512] __attribute__((aligned(4)));
+static uint32_t sav_writes, sav_fails, st_saves, st_loads, st_fails;
+static char sav_msg[80] = "";       // what the saves last did: 25 characters (the menu shows 30 of a note)
 
 // the card: the one the game came from, mounted (card_watch)
 static bool card_here = true, card_tried;
@@ -319,12 +331,13 @@ static uint32_t sec_hash(const uint8_t *p) {
     return h;
 }
 
-static int with_ext(uint16_t *out, const uint16_t *nm, int stem, const char *ext) {
+// the HuCard's name with ext in place of its own, in nm: its length (0: too long)
+static int name_for(const char *ext) {
     size_t e = strlen(ext);
-    if (stem + (int)e > 255) return 0;
-    memcpy(out, nm, (size_t)stem * 2);
-    for (size_t i = 0; i < e; i++) out[stem + (int)i] = (uint16_t)ext[i];
-    return stem + (int)e;
+    if (!stem_n || stem_n + (int)e > 255) return 0;
+    memcpy(nm, rom_nm, (size_t)stem_n * 2);
+    for (size_t i = 0; i < e; i++) nm[stem_n + (int)i] = (uint16_t)ext[i];
+    return stem_n + (int)e;
 }
 
 // the name, and the .sav into the backup RAM (after the start)
@@ -333,26 +346,25 @@ static void saves_start(void) {
     for (int k = 0; k < SAV_SECS; k++) sav_hash[k] = sec_hash(bram + k * 512);
     int n = rom_nm_n = fs_name16(&fs, rom_dir, file.first_clus, rom_nm, FS_LNAME - 1);
     if (n <= 0) { rom_nm_n = 0; snprintf(sav_msg, sizeof sav_msg, "no saves: bad name (%d)", n); return; }
-    int stem = n;
-    for (int i = 0; i < n; i++) if (rom_nm[i] == '.') stem = i;
-    sav_n = with_ext(sav_nm, rom_nm, stem, ".sav");
+    stem_n = n;
+    for (int i = 0; i < n; i++) if (rom_nm[i] == '.') stem_n = i;
     fs_file_t f;
     bool made;
-    int r = fs_create(&fs, rom_dir, sav_nm, sav_n, 0, &f, &made);
-    if (r == FS_ENOFILE) { snprintf(sav_msg, sizeof sav_msg, "no .sav yet"); return; }
+    n = name_for(".sav");
+    int r = n ? fs_create(&fs, rom_dir, nm, n, 0, &f, &made) : FS_ENAME;
+    sav_on = r == FS_ENOFILE;
+    if (sav_on) { snprintf(sav_msg, sizeof sav_msg, "no .sav yet"); return; }
     if (r || f.size < PCECORE_BRAM || f.size > 0x10000) {   // never written over: it isn't this plugin's
         snprintf(sav_msg, sizeof sav_msg, r ? ".sav unreadable (%d)" : ".sav odd size: not used", r);
-        sav_n = 0;
         return;
     }
-    if (fs_open(&fs, &f)) { snprintf(sav_msg, sizeof sav_msg, ".sav won't open: not used"); sav_n = 0; return; }
+    if (fs_open(&fs, &f)) { snprintf(sav_msg, sizeof sav_msg, ".sav won't open: not used"); return; }
     // all of it read and looked at before any goes in
     uint32_t lba[SAV_SECS];
     for (uint32_t k = 0; k < SAV_SECS; k++)
-        if (!(lba[k] = fs_lba(&fs, k))) { snprintf(sav_msg, sizeof sav_msg, ".sav didn't read: unused"); sav_n = 0; return; }
+        if (!(lba[k] = fs_lba(&fs, k))) { snprintf(sav_msg, sizeof sav_msg, ".sav didn't read: unused"); return; }
     if (!cvsd_read(lba[0], sav_buf) || memcmp(sav_buf, "HUBM", 4)) {
         snprintf(sav_msg, sizeof sav_msg, ".sav not backup RAM: kept");
-        sav_n = 0;
         return;
     }
     for (uint32_t k = 0; k < SAV_SECS; k++) {
@@ -360,7 +372,6 @@ static void saves_start(void) {
             memset(bram, 0, PCECORE_BRAM);
             memcpy(bram, "HUBM\x00\x88\x10\x80", 8);
             snprintf(sav_msg, sizeof sav_msg, ".sav didn't read: unused");
-            sav_n = 0;
             return;
         }
         memcpy(bram + k * 512, sav_buf, 512);
@@ -368,6 +379,7 @@ static void saves_start(void) {
     for (int k = 0; k < SAV_SECS; k++) sav_hash[k] = sec_hash(bram + k * 512);
     sav_file = f;
     sav_gen = card_gen;
+    sav_on = true;
     snprintf(sav_msg, sizeof sav_msg, "%lu-byte .sav loaded", (unsigned long)f.size);
 }
 
@@ -376,10 +388,10 @@ static bool sav_open(void) {
     if (sav_gen != card_gen) {
         fs_file_t f;
         bool made;
-        int r = fs_create(&fs, rom_dir, sav_nm, sav_n, PCECORE_BRAM, &f, &made);
+        int r = fs_create(&fs, rom_dir, nm, name_for(".sav"), PCECORE_BRAM, &f, &made);
         if (r || f.size < PCECORE_BRAM) {
             snprintf(sav_msg, sizeof sav_msg, r ? ".sav can't be made (%d)" : ".sav on card too small", r);
-            if (!r) sav_n = 0;      // someone else's: left alone
+            if (!r) sav_on = false;     // someone else's: left alone
             return false;
         }
         if (made) {                 // all of it: the card held anything there
@@ -406,7 +418,7 @@ static void sav_look(void) {
 
 // write what changed; true when nothing is left
 static bool sav_flush(void) {
-    if (!sav_n) return true;
+    if (!sav_on) return true;
     sav_look();
     if (!sav_pending) return true;
     if (!card_here) return false;
@@ -426,7 +438,7 @@ static bool sav_flush(void) {
 
 // each TV frame while the game runs: the .sav when it's due
 static void saves_service(uint32_t frames, uint32_t now) {
-    if (!sav_n) return;
+    if (!sav_on) return;
     if (frames % SAV_LOOK == 0) {
         uint32_t before = sav_pending;
         sav_look();
@@ -455,8 +467,7 @@ static void card_watch(uint32_t now) {
     card_tried = true;              // once a time it goes in
     if (!cvsd_init() || fs_mount(&fs, cvsd_read) != FS_OK) { snprintf(sav_msg, sizeof sav_msg, "card back: didn't mount"); return; }
     fs_set_writer(&fs, cvsd_write);
-    static uint16_t nm[FS_LNAME];
-    int n = rom_nm_n ? fs_name16(&fs, rom_dir, file.first_clus, nm, FS_LNAME - 1) : -1;
+    int n = rom_nm_n ? fs_name16(&fs, rom_dir, file.first_clus, nm, FS_LNAME - 1) : -1;   // (nm: any name's room)
     if (n != rom_nm_n || memcmp(nm, rom_nm, (size_t)n * 2)) {
         snprintf(sav_msg, sizeof sav_msg, "not the game's card");
         return;
@@ -464,6 +475,156 @@ static void card_watch(uint32_t now) {
     card_here = true;
     card_gen++;
     snprintf(sav_msg, sizeof sav_msg, "the game's card is back");
+}
+
+// ---- states: pcecore_state(), streamed to and from the .state's sectors ------------------
+// The file: a header sector (st_head_t), then the state, a sector at a time
+// through sav_buf: never all of it in RAM (a save goes through it twice:
+// summed for the header, then written). Its size is fixed, room for the
+// biggest (Populous, with its own 32K: about 118K), and made once.
+#define ST_FILE        0x20000
+#define ST_MAGIC       "CVPCEST1"
+#define FNV0           2166136261u
+
+typedef struct {
+    char magic[8];
+    uint32_t layout;                // st_dry(): what this build puts in a state
+    uint32_t rom_size, rom_sum;     // this HuCard's
+    uint32_t len, sum;              // the state's bytes after this sector, and their FNV-1a
+} st_head_t;
+
+enum { ST_LAYOUT, ST_SUM, ST_SAVE, ST_LOAD };
+typedef struct {
+    uint8_t mode;                   // ST_LAYOUT: the pieces' sizes only, folded into sum; ST_SUM: their bytes summed
+    bool bad;
+    uint32_t sec;                   // the file's next sector
+    uint32_t at;                    // bytes of sav_buf used (saving) or taken (loading)
+    uint32_t len, sum;
+} st_io_t;
+
+static bool st_io(void *ctx, void *p, uint32_t n) {
+    st_io_t *s = ctx;
+    uint8_t *b = p;
+    if (s->mode == ST_LAYOUT) {
+        s->sum = (s->sum ^ n) * 16777619u;
+        s->len += n;
+        return true;
+    }
+    while (n && !s->bad) {
+        if (s->mode == ST_LOAD && s->at == 512) {
+            uint32_t lba = fs_lba(&fs, s->sec++);
+            if (!lba || !cvsd_read(lba, sav_buf)) { s->bad = true; break; }
+            s->at = 0;
+            feed();
+        }
+        uint32_t k = n < 512 - s->at ? n : 512 - s->at;
+        if (s->mode == ST_LOAD) memcpy(b, sav_buf + s->at, k);
+        else if (s->mode == ST_SAVE) memcpy(sav_buf + s->at, b, k);
+        for (uint32_t i = 0; i < k; i++) s->sum = (s->sum ^ b[i]) * 16777619u;
+        s->at += k;
+        s->len += k;
+        b += k;
+        n -= k;
+        if (s->mode != ST_LOAD && s->at == 512) {
+            if (s->mode == ST_SAVE && fs_write_sec(&fs, s->sec++, sav_buf)) { s->bad = true; break; }
+            s->at = 0;
+            feed();
+        }
+    }
+    return !s->bad;
+}
+
+// the console, then which of its channels the console's three tones play
+// (so the sound goes on as it was)
+static void st_stream(st_io_t *s) {
+    if (pcecore_state(s->mode == ST_LOAD, st_io, s)) {
+        st_io(s, cv.voice, sizeof cv.voice);
+        st_io(s, cv.quiet, sizeof cv.quiet);
+    }
+}
+
+// what this build puts in a state: the pieces' sizes folded (sum) and their total (len)
+static st_io_t st_dry(void) {
+    st_io_t s = {.mode = ST_LAYOUT, .sum = FNV0 ^ 1 /* the format */};
+    st_stream(&s);
+    return s;
+}
+
+static bool st_say(const char *s) {
+    snprintf(sav_msg, sizeof sav_msg, "%s", s);
+    return false;
+}
+
+static bool state_file(bool make, fs_file_t *f, bool *made) {
+    if (!cvsd_card_in() || !card_here) return st_say(cvsd_card_in() ? "no states: wrong card" : "no states: card is out");
+    int n = name_for(".state");
+    if (!n) return st_say("no states: bad name");
+    int r = fs_create(&fs, rom_dir, nm, n, make ? ST_FILE : 0, f, made);
+    if (r == FS_ENOFILE) return st_say("no .state to load");
+    if (r) {
+        snprintf(sav_msg, sizeof sav_msg, ".state can't be %s (%d)", make ? "made" : "found", r);
+        return false;
+    }
+    if (f->size < ST_FILE) return st_say(".state on card too small");
+    return fs_open(&fs, f) == FS_OK || st_say(".state won't open");
+}
+
+static bool state_save(void) {
+    fs_file_t f;
+    bool made;
+    if (!state_file(true, &f, &made)) return false;
+    if (!made) {                    // someone else's file of that name: left alone
+        uint32_t lba = fs_lba(&fs, 0);
+        if (!lba || !cvsd_read(lba, sav_buf)) return st_say("the .state didn't read");
+        if (memcmp(sav_buf, ST_MAGIC, 8)) return st_say(".state not ours: kept");
+    }
+    // the header first, with the state's sum (so a save cut short leaves a
+    // .state that is still this plugin's, and whose sum is wrong: not loaded)
+    const st_io_t dry = st_dry();
+    if (dry.len > ST_FILE - 512) return st_say("the state is too big");
+    st_io_t io = {.mode = ST_SUM, .sum = FNV0};
+    st_stream(&io);
+    st_head_t h = {.layout = dry.sum, .rom_size = (uint32_t)file.size, .rom_sum = rom_sum, .len = io.len, .sum = io.sum};
+    memcpy(h.magic, ST_MAGIC, 8);
+    memset(sav_buf, 0, 512);
+    memcpy(sav_buf, &h, sizeof h);
+    if (fs_write_sec(&fs, 0, sav_buf)) return st_say("the .state didn't write");
+    io = (st_io_t){.mode = ST_SAVE, .sec = 1, .sum = FNV0};
+    st_stream(&io);
+    if (!io.bad && io.at) {         // the last sector, partly
+        memset(sav_buf + io.at, 0, 512 - io.at);
+        io.bad = fs_write_sec(&fs, io.sec, sav_buf) != 0;
+    }
+    if (io.bad || io.sum != h.sum) return st_say("the .state didn't write");
+    snprintf(sav_msg, sizeof sav_msg, "state saved (%lu bytes)", (unsigned long)io.len);
+    return true;
+}
+
+static bool state_load(void) {
+    fs_file_t f;
+    bool made;
+    if (!state_file(false, &f, &made)) return false;
+    uint32_t lba = fs_lba(&fs, 0);
+    if (!lba || !cvsd_read(lba, sav_buf)) return st_say("the .state didn't read");
+    st_head_t h;
+    memcpy(&h, sav_buf, sizeof h);
+    const st_io_t want = st_dry();
+    if (memcmp(h.magic, ST_MAGIC, 8)) return st_say("the .state isn't a state");
+    if (h.layout != want.sum) return st_say(".state from another build");
+    if (h.rom_size != file.size || h.rom_sum != rom_sum) return st_say(".state is another game's");
+    if (h.len != want.len) return st_say("the .state is damaged");
+    // all of it read and checked before any goes in
+    uint32_t sum = FNV0;
+    for (uint32_t at = 0; at < h.len; at += 512) {
+        if (!(lba = fs_lba(&fs, 1 + at / 512)) || !cvsd_read(lba, sav_buf)) return st_say("the .state didn't read");
+        for (uint32_t i = 0; i < 512 && at + i < h.len; i++) sum = (sum ^ sav_buf[i]) * 16777619u;
+        feed();
+    }
+    if (sum != h.sum) return st_say("the .state is damaged");
+    st_io_t io = {.mode = ST_LOAD, .sec = 1, .at = 512, .sum = FNV0};
+    st_stream(&io);
+    if (io.bad || io.sum != h.sum || io.len != h.len) return st_say("state half loaded: RESET");
+    return !st_say("state loaded");
 }
 
 // ---- the game -----------------------------------------------------------------------
@@ -523,10 +684,46 @@ static void view_key(uint8_t key) {
     }
 }
 
-// keypad 7 and 9 on controller who, on the press
-static void turbo_key(int who, uint8_t key) {
-    if (key == 0x5) turbo[who] ^= PCECORE_I;
-    if (key == 0xB) turbo[who] ^= PCECORE_II;
+// keypad 7 and 9 on the second controller, on the press
+static void turbo_key(uint8_t key) {
+    if (key == 0x5) turbo[1] ^= PCECORE_I;
+    if (key == 0xB) turbo[1] ^= PCECORE_II;
+}
+
+// ---- states' keys: the first controller's 7 and 9, the first pad's ZL and ZR ----------
+// Held a second: a state saved (7, ZL) or loaded (9, ZR), the border yellow
+// meanwhile, then green (saved), cyan (loaded) or red (sav_msg says why, in
+// the menu's note). Let go sooner: a tap, which does what the key did
+// before states, when it's let go.
+enum { H_NONE, H_7, H_9, H_ZL, H_ZR };
+static uint8_t hold_src;            // what's held (H_*), for hold_n frames
+static uint32_t hold_n;
+static uint8_t req;                 // a state to save or load (the H_* that asked), at req_frame
+static uint32_t req_frame, flash_until;
+
+static void tapped(int src) {
+    if (src == H_7) turbo[0] ^= PCECORE_I;
+    if (src == H_9) turbo[0] ^= PCECORE_II;
+    if (src == H_ZL) pcecv_move(&cv, 0, 0);
+    if (src == H_ZR) cv.tiles = !cv.tiles;
+}
+
+static void holds(int src, uint32_t frames) {
+    if (req) return;
+    if (src != hold_src) {
+        if (hold_src && hold_n < HOLD_FRAMES) tapped(hold_src);
+        hold_src = (uint8_t)src;
+        hold_n = 0;
+    }
+    if (src) {
+        if (++hold_n == HOLD_FRAMES) {  // done once the console shows the border (two TV frames on)
+            req = (uint8_t)src;
+            req_frame = frames + 2;
+        }
+        if (hold_n >= HOLD_SHOW && hold_n <= HOLD_FRAMES) cv.border = C_DYELLOW;
+        return;
+    }
+    if ((int32_t)(frames - flash_until) >= 0) cv.border = 0;
 }
 
 // both of a pair at once (a console's stick and a USB pad): neither, as on a real pad
@@ -563,11 +760,12 @@ static void game_frame(uint32_t frames) {
     uint32_t t0 = time_us_32();
     uint8_t joy, fire, key, p[2], rapid[2];
     cvf_input(&joy, &fire, &key);
-    if (key != last_key) { view_key(key); turbo_key(0, key); }
+    if (key != last_key) view_key(key);
     last_key = key;
+    int hold = key == 0x5 ? H_7 : key == 0xB ? H_9 : H_NONE;
     p[0] = pad_from_cv(joy, fire, key);
     cvf_input2(&joy, &fire, &key);
-    if (key != last_key2) turbo_key(1, key);
+    if (key != last_key2) turbo_key(key);
     last_key2 = key;
     p[1] = pad_from_cv(joy, fire, key);
     for (int i = 0; i < 2; i++) {
@@ -581,10 +779,10 @@ static void game_frame(uint32_t frames) {
         const uint32_t down = g.buttons & ~last_usb;
         if (down & GP_L) pcecv_move(&cv, 0, -8);
         if (down & GP_R) pcecv_move(&cv, 0, 8);
-        if (down & GP_ZL) pcecv_move(&cv, 0, 0);
-        if (down & GP_ZR) cv.tiles = !cv.tiles;
+        if (!hold) hold = g.buttons & GP_ZL ? H_ZL : g.buttons & GP_ZR ? H_ZR : H_NONE;
         last_usb = g.buttons;
     } else last_usb = 0;
+    holds(hold, frames);
     if (cvpad_get(1, &g)) {
         const int who = cvplayers_pad(&players, 1, &g);
         p[who] |= pad_from_usb(&g, &rapid[who]);
@@ -630,11 +828,53 @@ static void game_frame(uint32_t frames) {
     }
 }
 
+// A state saved or loaded, when one's due. The card's writes and reads hold
+// core 0 for a while (in the model 0.17 s to save, 0.5 s on a card that
+// takes 3 ms a write, and 0.15 s to load),
+// and meanwhile the console runs the last list again and again; so that
+// list is first one with the sound off (a note held on, or a noise
+// restarted 60 times a second, would buzz). After it, the sound is sent
+// whole again, and after a load the picture in work (the old game's) is
+// dropped: the next frame's is the loaded game's. The TV frames it took
+// aren't counted late. The game's view stays as it is.
+static uint32_t st_frames;          // TV frames that went by while states were saved and loaded (tests)
+
+static void __attribute__((noinline, cold)) requests(uint32_t frames) {
+    if (!req || (int32_t)(frames - req_frame) < 0) return;
+    static const uint8_t off[4] = {0x9F, 0xBF, 0xDF, 0xFF};    // the PSG's four channels off
+    while (!new_frame()) {}         // (the frame's own list taken: it runs once)
+    const uint32_t f0 = seen_frames;
+    send(off, sizeof off);
+    while (list_pending) new_frame();
+    const bool save = req == H_7 || req == H_ZL;
+    const bool ok = save ? state_save() : state_load();
+    if (save) ok ? st_saves++ : st_fails++;
+    else ok ? st_loads++ : st_fails++;
+    if (ok && !save) {
+        cv.busy = cv.ready = false;
+        enc.has_latest = false;     // (a picture offered to the encoder and not begun: the old game's too)
+    }
+    for (int k = 0; k < 3; k++) cv.sent_period[k] = -1;
+    for (int k = 0; k < 4; k++) cv.sent_att[k] = -1;
+    cv.sent_noise = -1;
+    pcecore_psg_t pp;
+    pcecore_psg(&pp);
+    npsg = pcecv_psg(&cv, &pp, psg);
+    snprintf(note, sizeof note, "PCE: %.25s", sav_msg);
+    cvf_note(note);
+    feed();
+    seen_frames = cvf_frames();
+    st_frames += seen_frames - f0;
+    cv.border = ok ? (save ? C_LGREEN : C_CYAN) : C_MRED;
+    flash_until = seen_frames + (ok ? 45 : 120);
+    req = 0;
+}
+
 // on the way back to the menu (cvf_on_exit): the game's last changes
 static void going_back(void) {
     if (!playing) return;
     bool ok = sav_flush();
-    if (!ok || sav_fails) {
+    if (!ok || sav_fails || st_fails) {
         char s[33];
         snprintf(s, sizeof s, "PCE: %.25s", !ok && !card_here ? "card out: .sav not saved" : sav_msg);
         cvf_note(s);
@@ -684,7 +924,6 @@ int main(void) {
     cvpad_init();                   // the pads find their way in while the game loads
     nescv_init(&enc);
     pcecv_init(&cv, &enc);
-    for (int i = 0; i < 256; i++) msg_lut[i] = (i & 15) ? (uint8_t)(i & 15) : (uint8_t)C_BLACK;
     free_at = __bss_end__;
 
     const cvl_t *b = cvf_launch();
@@ -733,6 +972,7 @@ int main(void) {
         if (!new_frame()) continue;
         if (before && seen_frames - before > 1) late += seen_frames - before - 1;
         game_frame(seen_frames);
+        requests(seen_frames);
         uint32_t now = time_us_32();
         saves_service(seen_frames, now);
         card_watch(now);

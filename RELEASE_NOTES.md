@@ -1,15 +1,10 @@
-Changes since 0.1.7:
+Changes since 0.2.1:
 
-- Fixes 0.1.7, which had no memory left to start a game.
-- Two players with any mix of controllers: the ColecoVision controllers in ports 1 and 2, and two USB pads. Player 2 is the second pad on a multitap.
-- Hold Select (minus) on a USB pad and press R to make it player 2, or L to make it player 1. One pad is enough to be player 2.
-- Each ColecoVision controller has its own rapid fire, with keypad 7 and 9.
-- The Switch 2 Pro Controller works, plugged in with a cable.
-- New USB pads work as soon as the cart's firmware knows them (firmware 1.17 and later), without a new version of this plugin.
-- When the cart's light is turned off in the menu (firmware 1.18), it stays off while you play.
-- Files stored on the card in more than 1,024 pieces open now.
-- The plugin's folder on the card is /PC Engine now (it was /PCE). Games still open from anywhere on the card.
+- Save states. On the ColecoVision controller in port 1, hold keypad 7 for a second to save a state, or 9 to load it. On the first USB pad, hold ZL or ZR.
+- A quick tap of 7 or 9 still switches rapid fire. A tap of ZL still puts the view back in the middle, and a tap of ZR still switches the scrolling.
+- While you hold the key, the border turns yellow. Then it turns green when the state is saved, cyan when it's loaded, or red if it didn't work.
+- The state goes next to the game as a `.state` file, one for each game. It holds the backup memory too, so loading one puts the game's save back to what it was then.
 
 It's made with PCE-GO by Alex Duchesne, from retro-go (GPL-2.0), in pico-pcePlus's copy (GPL-3.0), TinyUSB (MIT) and OGX-Mini's Xbox pad drivers (MIT). The plugin is under the GPL-3.0. The README and THIRD-PARTY.md have the full credits, and the source below has the changes made to PCE-GO.
 
-Source: https://github.com/plasticbugs/parrot-plugin-pcengine/tree/v0.2.1
+Source: https://github.com/plasticbugs/parrot-plugin-pcengine/tree/v0.2.2

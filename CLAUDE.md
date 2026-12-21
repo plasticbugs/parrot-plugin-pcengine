@@ -90,6 +90,10 @@ the console goes back to the menu.
   timing counts samples at the system clock.
 - The page that a plugin's ID makes on the plugins site is
   `/plugins/parrotcart.pce/`.
+- A save state (`<game>.state`, 128 KB) is a header sector, then what
+  `pcecore_state()` streams (pce-go's `SaveStateVars` and the pieces they
+  leave out), then pcecv's `voice` and `quiet`. The header has a sum of the
+  pieces' sizes, so a build that streams other pieces refuses older states.
 
 ## The Claude skill
 

@@ -79,6 +79,19 @@ typedef struct {
 
 void pcecore_psg(pcecore_psg_t *p);
 
+// ---- states: the whole console, between two frames -------------------------------
+// pce-go's SaveStateVars (pce-go.c: the RAM, video RAM, sprite table,
+// palette, banks, the HuC6280, its interrupts, the PSG, the VCE, the VDC
+// and the timer), then what they leave out that a game can tell: the
+// backup RAM's page, a HuCard's own RAM (Populous), the I/O port's latch,
+// the pad port's nibble and count, and each PSG channel's counters.
+// io(ctx, p, n) is given each piece in turn, n bytes at p: to be written
+// out (load false), or filled in (load true). False from io stops it, and
+// it returns false. After a load the banks (the Street Fighter II mapper's
+// too) and the palette are set up again from what came in.
+typedef bool (*pcecore_io_t)(void *ctx, void *p, uint32_t n);
+bool pcecore_state(bool load, pcecore_io_t io, void *ctx);
+
 // ---- the rest -------------------------------------------------------------------
 uint8_t *pcecore_bram(void);        // the backup RAM, PCECORE_BRAM bytes ("HUBM" formatted at the start)
 uint32_t pcecore_crc(void);         // the file's CRC-32, as pce-go found it

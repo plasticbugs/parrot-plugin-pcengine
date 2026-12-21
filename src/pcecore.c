@@ -183,6 +183,31 @@ void pcecore_psg(pcecore_psg_t *p) {
     }
 }
 
+// ---- states ------------------------------------------------------------------------
+// (cold: seldom run, so built for size; the plugin's code is in its RAM)
+__attribute__((cold)) bool pcecore_state(bool load, pcecore_io_t io, void *ctx) {
+    for (save_var_t *v = SaveStateVars; v->ptr; v++)
+        if (!io(ctx, v->desc.type == 5 ? *(void **)v->ptr : v->ptr, v->desc.len)) return false;
+    // the backup RAM's whole page (2K of backup RAM, the rest reading $FF
+    // unless a game wrote there), and Populous's RAM
+    if (!io(ctx, bram, 0x2000) || (PCE.ExRAM && !io(ctx, PCE.ExRAM, 0x8000))) return false;
+    if (!io(ctx, &PCE.io_buffer, 1) || !io(ctx, &PCE.Joypad.nibble, 2)) return false;   // (nibble, counter)
+    for (int i = 0; i < PSG_CHANNELS; i++)  // past the 40 bytes SaveStateVars has (pce.h)
+        if (!io(ctx, (uint8_t *)&PCE.PSG.chan[i] + 40, sizeof(psg_chan_t) - 40)) return false;
+    if (load) {
+        if (PCE.ROM_SIZE >= 0xC0) {     // the Street Fighter II mapper's pages (pce.c's cart_write)
+            PCE.SF2 &= 3;
+            uint8_t *base = PCE.ROM_DATA + PCE.SF2 * (512 * 1024);
+            for (int i = 0x40; i < 0x80; i++) PCE.MemoryMapR[i] = base + i * 0x2000;
+        }
+        for (int i = 0; i < 8; i++) pce_bank_set(i, PCE.MMR[i]);
+        gfx_reset(true);                // (as pce-go's LoadState)
+        PCE.VDC.mode_chg = 1;
+        pcecore_palette(pce_palette_map);
+    }
+    return true;
+}
+
 uint8_t *pcecore_bram(void) { return bram; }
 uint32_t pcecore_crc(void) { return PCE.ROM_CRC; }
 uint16_t pcecore_pc(void) { return CPU.PC; }

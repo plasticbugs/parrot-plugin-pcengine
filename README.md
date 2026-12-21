@@ -21,7 +21,8 @@ On the ColecoVision controller:
 - Keypad 1 switches a wide picture between squeezed to fit and full size.
 - Keypad 3 switches between 192 lines at full size and all the lines squeezed to fit.
 - Keypad 0 switches between smooth scrolling and scrolling by tiles.
-- Keypad 7 turns rapid fire on I on and off. Keypad 9 does the same for II. Each controller has its own.
+- Tap keypad 7 to turn rapid fire on I on and off, and 9 for II. Each controller has a separate setting.
+- On the controller in port 1, hold keypad 7 for a second to save a state, or 9 to load it. A quick tap still switches rapid fire. On port 2, 7 and 9 only switch rapid fire.
 - The other keypad keys are on the controller in port 1.
 - Press RESET on the console to go back to the menu, or hold both fire buttons and \* for 2 seconds (Select and Start on a USB pad).
 
@@ -32,14 +33,22 @@ On a USB pad:
 - The top face button is rapid I, and the left one is rapid II.
 - Plus is RUN, and minus is SELECT.
 - L and R move the view up and down.
-- ZL puts the view back in the middle.
-- ZR switches the scrolling.
+- Tap ZL to put the view back in the middle, or ZR to switch the scrolling.
+- On the first USB pad, hold ZL for a second to save a state, or ZR to load it.
 
 ## Two players
 
 - Player 1 has the ColecoVision controller in port 1, or the first USB pad.
 - Player 2 has the controller in port 2, or the second USB pad. Any mix works. Player 2 is the second pad on a multitap, so it works in games that support one.
 - To make a USB pad player 2, hold Select (minus) on it and press R. To make it player 1, hold Select and press L. The other pad becomes the other player. With only one pad, this lets one person use the pad and the other a ColecoVision controller.
+
+## Saves
+
+- Games that save to backup memory work. The save goes next to the game, with the same name, so `Neutopia.pce` saves to `Neutopia.sav`. The cart writes it as the game changes it and when you press RESET.
+- A save state holds the whole console. It goes next to the game as a `.state` file, one for each game.
+- A state holds the backup memory too. Loading one puts the game's save back to what it was when the state was saved.
+- While you hold 7 or 9 (ZL or ZR), the border turns yellow. Then it turns green when the state is saved, cyan when it's loaded, or red if it didn't work.
+- The game stops for a moment while the state is saved or loaded, and the sound goes quiet.
 
 ## Notes
 
@@ -48,9 +57,8 @@ On a USB pad:
 - Smooth scrolling moves the way the game does. Scrolling by tiles moves 8 pixels at a time, but the picture updates more often. Try it when a busy screen looks slow.
 - The TV shows 15 colors, two in each 8-pixel row. Busy screens lose some color.
 - The sound plays the three loudest of the game's six channels, plus noise. Sampled sound, such as voices and some drums, doesn't play.
-- Games that save to backup memory work. The save is a `.sav` file next to the game.
 - Headered dumps, US dumps and Street Fighter II' work.
-- CD-ROM and SuperGrafx games don't work. There are no save states.
+- CD-ROM and SuperGrafx games don't work.
 
 ## Credits
 
